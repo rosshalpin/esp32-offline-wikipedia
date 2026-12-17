@@ -5,6 +5,14 @@ reader searches the archive and decompresses Zstandard clusters using fzstd.
 An optional catalog speeds up title and asset lookups. The ESP32 does not
 decompress the archive.
 
+## Download a Wikipedia ZIM
+
+Browse the [Wikimedia ZIM archive directory](https://dumps.wikimedia.org/kiwix/zim/wikipedia/).
+For Simple English Wikipedia, look for `wikipedia_en-simple_all_maxi_*.zim`.
+Maxi includes images, while `nopic` omits images and needs less storage.
+Choose an archive that fits your card. For FAT32 cards, individual files must
+be smaller than 4 GiB. See Hardware setup for the expected filename.
+
 ## Hardware setup
 
 1. Use an ESP32-S3 board with a microSD slot. The default SD_MMC one-bit pins
