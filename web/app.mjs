@@ -16,7 +16,7 @@ $('theme').onclick = () => {
   try { localStorage.setItem('wiki-theme', theme); } catch { /* Storage may be disabled. */ }
   updateThemeButton();
 };
-let namespace = 'C', generation = 0, home, displayedKey;
+let namespace = 'C', generation = 0, home, homePromise, displayedKey;
 const keyOf = e => e.ns + '/' + e.url;
 function articleUrl(e, hash = '') {
   const p = new URLSearchParams({a:keyOf(e)});
@@ -55,6 +55,23 @@ async function search(query) {
   } catch (err) { if (g === generation) message(err.message); }
 }
 let lastRoute, searchTimer, editing = false;
+const scrollPositions = new Map();
+// The browser cannot restore scroll inside an asynchronously rendered article.
+history.scrollRestoration = 'manual';
+addEventListener('scroll', () => {
+  if (lastRoute === undefined) return;
+  scrollPositions.set(lastRoute, window.scrollY);
+  if (scrollPositions.size > 100) scrollPositions.delete(scrollPositions.keys().next().value);
+}, {passive:true});
+function getHome() {
+  if (!homePromise) {
+    homePromise = zim.entry(zim.main).then(entry => zim.resolve(entry)).catch(err => {
+      homePromise = null;
+      throw err;
+    });
+  }
+  return homePromise;
+}
 function openSearch(q, live) {
   const hash = '#' + new URLSearchParams({q});
   if (location.hash !== hash) {
@@ -64,7 +81,7 @@ function openSearch(q, live) {
   }
   editing = live;
 }
-async function route() {
+async function route(event) {
   clearTimeout(searchTimer);
   const hash = location.hash;
   if (hash === lastRoute) return;
@@ -76,17 +93,25 @@ async function route() {
     if (slash < 1 || slash === key.length - 1) { message('Invalid article URL'); return; }
     const section = p.get('s') || '';
     $('query').value = '';
-    if (displayedKey === key) { scrollFragment(section); return; }
-    await show({ns:key.slice(0,slash),url:key.slice(slash+1),lazy:true}, section);
+    if (displayedKey === key) scrollFragment(section);
+    else await show({ns:key.slice(0,slash),url:key.slice(slash+1),lazy:true}, section);
   } else if (p.has('q')) {
     $('query').value = p.get('q');
     await search(p.get('q'));
   } else {
     $('query').value = '';
-    if (home) {
+    if (zim.main < zim.entries) {
+      const currentHash = hash;
+      home = await getHome();
+      if (location.hash !== currentHash) return;
       if (displayedKey === keyOf(home)) { results.replaceChildren(); scrollFragment(''); }
       else await show(home);
     }
+  }
+  if (event?.type === 'popstate' && location.hash === hash && scrollPositions.has(hash)) {
+    requestAnimationFrame(() => {
+      if (location.hash === hash) window.scrollTo(0, scrollPositions.get(hash) || 0);
+    });
   }
 }
 $('search').onsubmit = e => {
@@ -94,18 +119,8 @@ $('search').onsubmit = e => {
   const q = $('query').value.trim();
   if (q) openSearch(q, false);
 };
-// Section jumps should not make Back appear to reopen the same article.
-root.addEventListener('click', ev => {
-  const a = ev.target.closest?.('a[href]');
-  if (!a || ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
-  const href = a.getAttribute('href');
-  const params = new URLSearchParams(href.slice(1));
-  if (params.get('a') !== displayedKey) return;
-  ev.preventDefault();
-  history.replaceState(null, '', href);
-  lastRoute = href;
-  scrollFragment(params.get('s') || '');
-});
+// Article and section links use normal hash navigation so Back and Forward
+// retain each section jump in the browser's history.
 document.querySelector('.brand').onclick = e => {
   if (!location.hash && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
     e.preventDefault(); lastRoute = undefined; route();
@@ -122,8 +137,7 @@ document.addEventListener('keydown', e => {
 try {
   await zim.init();
   if (zim.main < zim.entries) {
-    const main = await zim.resolve(await zim.entry(zim.main));
-    home = main;
+    const main = await zim.entry(zim.main);
     namespace = main.ns === 'A' ? 'A' : 'C';
   } else message('Ready. Search by article title.');
   addEventListener('popstate', route);

@@ -49,11 +49,24 @@ void serveFile(const char *path, bool archive) {
   if (!f.seek((uint32_t)first)) { f.close(); server.send(500, "text/plain", "SD seek failed"); return; }
   uint64_t length = size ? last - first + 1 : 0;
   WiFiClient c = server.client();
+  // Cache only UI assets. Archive ranges and catalog files may change independently.
+  bool staticAsset = !archive && String(path).startsWith("/web/");
+  String etag;
+  if (staticAsset) {
+    etag = "\"" + String((uint32_t)size, HEX) + "-" +
+      String((uint32_t)f.getLastWrite(), HEX) + "\"";
+    if (server.header("If-None-Match") == etag) {
+      c.printf("HTTP/1.1 304 Not Modified\r\nETag: %s\r\nCache-Control: max-age=300, must-revalidate\r\nConnection: close\r\n\r\n", etag.c_str());
+      f.close(); c.stop(); return;
+    }
+  }
   c.printf("HTTP/1.1 %s\r\nContent-Type: %s\r\nContent-Length: %llu\r\nConnection: close\r\n",
            partial ? "206 Partial Content" : "200 OK", archive ? "application/octet-stream" : mimeFor(path), (unsigned long long)length);
   if (partial) c.printf("Accept-Ranges: bytes\r\nContent-Range: bytes %llu-%llu/%llu\r\n",
     (unsigned long long)first, (unsigned long long)last, (unsigned long long)size);
-  c.print("Cache-Control: no-store\r\n\r\n");
+  if (staticAsset)
+    c.printf("ETag: %s\r\nCache-Control: max-age=300, must-revalidate\r\n\r\n", etag.c_str());
+  else c.print("Cache-Control: no-store\r\n\r\n");
   uint8_t buf[4096];
   while (length && c.connected()) {
     size_t n = f.read(buf, length < sizeof(buf) ? (size_t)length : sizeof(buf));
@@ -129,8 +142,8 @@ void setup() {
     Serial0.println("Wi-Fi access point failed to start.");
     card = nullptr; return;
   }
-  const char *headers[] = {"Range"};
-  server.collectHeaders(headers, 1);
+  const char *headers[] = {"Range", "If-None-Match"};
+  server.collectHeaders(headers, 2);
   server.onNotFound(handleRequest);
   server.begin();
   Serial0.print("Open http://"); Serial0.println(WiFi.softAPIP());

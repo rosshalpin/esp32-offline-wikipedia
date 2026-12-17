@@ -164,7 +164,8 @@ export function createArticleRenderer({zim, root, article, results, message, art
           el.classList.toggle('has-overflow', el.scrollWidth > el.clientWidth + 2);
         }
       }
-      onDisplay(keyOf(entry));
+      // Links inside redirected articles use the resolved title.
+      onDisplay(keyOf(resolved));
       message(resolved.title + (source === 'archive' ? '' : ' · Cached'));
       if (hash) requestAnimationFrame(() => scrollFragment(hash));
       else window.scrollTo(0, 0);
