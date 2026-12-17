@@ -1,7 +1,9 @@
-import { decompress } from './fzstd.mjs';
+import { BrowserCache } from './cache.mjs';
+import { decompress } from './vendor/fzstd.mjs';
 
 const utf8 = new TextDecoder();
 const view = b => new DataView(b.buffer, b.byteOffset, b.byteLength);
+// ZIM offsets are little-endian 64-bit values. Reject values JS cannot represent exactly.
 const u64 = (v, p) => {
   const n = v.getBigUint64(p, true);
   if (n > BigInt(Number.MAX_SAFE_INTEGER)) throw Error('Offset exceeds JavaScript precision');
@@ -18,59 +20,6 @@ const compare = (a, b) => {
 };
 const encoder = new TextEncoder();
 const hex = b => Array.from(b, n => n.toString(16).padStart(2,'0')).join('');
-// Best-effort cache keyed by archive UUID and size. HTTP remains the fallback.
-class BrowserCache {
-  constructor(prefix) {
-    this.prefix = prefix; this.writes = 0;
-    this.db = new Promise(resolve => {
-      try {
-        if (typeof indexedDB === 'undefined') { resolve(null); return; }
-        const req = indexedDB.open('offline-wikipedia-cache', 1);
-        req.onupgradeneeded = () => req.result.createObjectStore('items', {keyPath:'id'}).createIndex('time','time');
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = req.onblocked = () => resolve(null);
-      } catch { resolve(null); }
-    });
-  }
-  async get(key) {
-    const db = await this.db;
-    if (!db) return null;
-    return new Promise(resolve => {
-      try {
-        const r = db.transaction('items').objectStore('items').get(this.prefix + key);
-        r.onsuccess = () => resolve(r.result?.value ?? null);
-        r.onerror = () => resolve(null);
-      } catch { resolve(null); }
-    });
-  }
-  async put(key, value, size) {
-    if (size > 4 * 1024 * 1024) return;
-    const db = await this.db;
-    if (!db) return;
-    try {
-      const tx = db.transaction('items','readwrite');
-      tx.objectStore('items').put({id:this.prefix + key, value, size, time:Date.now()});
-      tx.oncomplete = () => { if (++this.writes % 16 === 0) this.trim(db); };
-      tx.onerror = () => {};
-    } catch { /* Quota or private browsing restrictions. */ }
-  }
-  trim(db) {
-    try {
-      const tx = db.transaction('items','readwrite'), store = tx.objectStore('items');
-      const rows = [], req = store.index('time').openCursor();
-      let total = 0;
-      req.onsuccess = () => {
-        const cursor = req.result;
-        if (cursor) { rows.push([cursor.primaryKey,cursor.value.size]); total += cursor.value.size; cursor.continue(); }
-        else for (const [id,size] of rows) {
-          if (total <= 48 * 1024 * 1024) break;
-          store.delete(id); total -= size;
-        }
-      };
-      tx.onerror = () => {};
-    } catch { /* Cache maintenance is optional. */ }
-  }
-}
 function shardKey(s) {
   let h = 2166136261;
   for (const b of encoder.encode(s)) h = Math.imul(h ^ b, 16777619) >>> 0;
@@ -79,6 +28,7 @@ function shardKey(s) {
 // make-index.mjs can replace this line with an archive-specific sparse index.
 const EMBEDDED_INDEX = null;
 
+/** Read a ZIM over HTTP ranges. Call init() before looking up or reading entries. */
 export class ZimReader {
   constructor(url) {
     this.url = url; this.blocks = new Map(); this.pendingBlocks = new Map(); this.pages = new Map();
@@ -108,6 +58,7 @@ export class ZimReader {
     if (h.getUint32(0, true) !== 0x044d495a) throw Error('Not a ZIM archive');
     this.major = h.getUint16(4, true);
     if (this.major !== 5 && this.major !== 6) throw Error('Unsupported ZIM version ' + this.major);
+    // Header fields point to the URL and cluster pointer tables in the archive.
     this.entries = h.getUint32(24, true);
     this.clusters = h.getUint32(28, true);
     this.urls = u64(h, 32);
@@ -203,6 +154,7 @@ export class ZimReader {
   async entryAt(pos) {
     const b = await this.directoryBytes(pos);
     const v = view(b), mime = v.getUint16(0, true), ns = String.fromCharCode(b[3]);
+    // Redirect records contain a target index in place of cluster/blob numbers.
     const redirect = mime === 0xffff;
     let url, title, next;
     [url, next] = zero(b, redirect ? 12 : 16);
@@ -423,6 +375,7 @@ export class ZimReader {
         }
       }
     }
+    // Cluster offsets delimit each blob within the decompressed data.
     const {data, width, v} = await this.cluster(entry.cluster);
     const offset = p => width === 8 ? u64(v, p) : v.getUint32(p, true);
     const tableEnd = offset(0);

@@ -21,6 +21,7 @@ const char *mimeFor(const String &path) {
   if (path.endsWith(".html")) return "text/html; charset=utf-8";
   if (path.endsWith(".mjs")) return "text/javascript; charset=utf-8";
   if (path.endsWith(".json")) return "application/json";
+  if (path.endsWith(".css")) return "text/css; charset=utf-8";
   if (path.endsWith(".txt")) return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }
@@ -89,8 +90,10 @@ void handleRequest() {
     server.send(404, "text/plain", "Not found"); return;
   }
   if (p == "/") p = "/index.html";
-  if (p != "/index.html" && p != "/app.mjs" && p != "/reader.mjs" &&
-      p != "/fzstd.mjs" && p != "/fzstd-LICENSE.txt") {
+  // Explicit paths keep requests confined to the bundled web files.
+  if (p != "/index.html" && p != "/styles.css" && p != "/app.mjs" &&
+      p != "/reader.mjs" && p != "/cache.mjs" && p != "/article-renderer.mjs" &&
+      p != "/vendor/fzstd.mjs" && p != "/vendor/fzstd-LICENSE.txt") {
     server.send(404, "text/plain", "Not found"); return;
   }
   String path = "/web" + p;

@@ -34,7 +34,7 @@ application firmware.
 
 Install Node.js and run from this directory, substituting your archive path.
 
-    node serve.mjs path/to/wikipedia.zim
+    node tools/serve.mjs path/to/wikipedia.zim
 
 Open http://127.0.0.1:8080. The web files require HTTP range requests, so do not
 open index.html directly.
@@ -44,9 +44,9 @@ open index.html directly.
 Build the catalog on a computer with sufficient RAM and free disk space.
 Use a new output directory for each command.
 
-    node make-catalog.mjs path/to/wikipedia.zim catalog
-    node pack-catalog.mjs catalog packed-catalog
-    node fast-search.mjs packed-catalog search-pages
+    node tools/make-catalog.mjs path/to/wikipedia.zim catalog
+    node tools/pack-catalog.mjs catalog packed-catalog
+    node tools/fast-search.mjs packed-catalog search-pages
 
 Copy `packed-catalog` to the card root as `catalog`. Merge the files in
 `search-pages` into that folder, copying its `info.json` last. Keep the
@@ -55,14 +55,39 @@ build it. Rebuild it when changing archives.
 
 To preview with the packed catalog, pass its directory as the second argument.
 
-    node serve.mjs path/to/wikipedia.zim packed-catalog
+    node tools/serve.mjs path/to/wikipedia.zim packed-catalog
 
 An optional sparse index can also be embedded in the card's reader. This edits
 the specified reader file, leaving the archive untouched.
 
-    node make-index.mjs path/to/wikipedia.zim path/to/card/web/reader.mjs
+    node tools/make-index.mjs path/to/wikipedia.zim path/to/card/web/reader.mjs
 
 Regenerate the index when changing archives.
+
+## Project layout
+
+- `firmware/` contains the ESP32 HTTP server and SD configuration.
+- `web/reader.mjs` exposes the ZIM reader and handles archive lookup and decoding.
+- `web/cache.mjs` provides the optional IndexedDB cache.
+- `web/article-renderer.mjs` renders articles and loads media on demand.
+- `web/app.mjs`, `index.html` and `styles.css` provide search, navigation and the page UI.
+- `web/vendor/` contains the bundled fzstd decoder and its license.
+- `tools/` contains the desktop preview and catalog/index generators.
+- `tests/` contains small Node.js tests.
+
+Run the reader tests with:
+
+    node --test tests/*.test.mjs
+
+The browser API exports `ZimReader` from `web/reader.mjs`. Construct it with
+an HTTP URL supporting byte ranges, then call `await reader.init()`. Use
+`find(namespace, url)` or `prefix(namespace, prefix)` to locate entries.
+`article(entry)` returns HTML bytes and metadata, while `content(entry)`
+returns bytes for any supported entry. The optional catalog is read from
+`/catalog/`.
+
+When updating an existing card, copy the complete `web` directory and upload
+the current firmware. The firmware explicitly serves the files used by the UI.
 
 ## Limitations
 
@@ -74,5 +99,5 @@ browser.
 ## License
 
 Project code is MIT licensed. The bundled fzstd decoder has its own MIT notice
-in `web/fzstd-LICENSE.txt`. Wikipedia content and images retain their own
+in `web/vendor/fzstd-LICENSE.txt`. Wikipedia content and images retain their own
 licenses. See the archive's attribution and license information.
